@@ -72,7 +72,16 @@ def _build_state() -> AgentState:
     )
 
 
-def _mock_chat_completion(content: str) -> MagicMock:
+def _mock_anthropic_response(content: str) -> MagicMock:
+    text_block = MagicMock()
+    text_block.type = "text"
+    text_block.text = content
+    resp = MagicMock()
+    resp.content = [text_block]
+    return resp
+
+
+def _mock_openai_response(content: str) -> MagicMock:
     message = MagicMock()
     message.content = content
     choice = MagicMock()
@@ -86,11 +95,11 @@ def _mock_chat_completion(content: str) -> MagicMock:
 
 
 class TestDraftingModule:
-    @patch("src.core.report_generator.OpenAI")
+    @patch("src.core.report_generator.anthropic.Anthropic")
     def test_report_contains_all_sections(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
-        mock_client.chat.completions.create.return_value = (
-            _mock_chat_completion(MOCK_REPORT)
+        mock_client.messages.create.return_value = (
+            _mock_anthropic_response(MOCK_REPORT)
         )
         mock_cls.return_value = mock_client
 
@@ -104,11 +113,11 @@ class TestDraftingModule:
         assert "## 核心发现与机制" in report
         assert "## 结论与展望" in report
 
-    @patch("src.core.report_generator.OpenAI")
+    @patch("src.core.report_generator.anthropic.Anthropic")
     def test_report_contains_doi_citations(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
-        mock_client.chat.completions.create.return_value = (
-            _mock_chat_completion(MOCK_REPORT)
+        mock_client.messages.create.return_value = (
+            _mock_anthropic_response(MOCK_REPORT)
         )
         mock_cls.return_value = mock_client
 
@@ -121,11 +130,11 @@ class TestDraftingModule:
         assert "[DOI: 10.1021/jpcl.2024.001]" in report
         assert "[DOI: 10.1038/s41467.2024.002]" in report
 
-    @patch("src.core.report_generator.OpenAI")
+    @patch("src.core.report_generator.anthropic.Anthropic")
     def test_report_is_nonempty_string(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
-        mock_client.chat.completions.create.return_value = (
-            _mock_chat_completion(MOCK_REPORT)
+        mock_client.messages.create.return_value = (
+            _mock_anthropic_response(MOCK_REPORT)
         )
         mock_cls.return_value = mock_client
 
@@ -138,11 +147,11 @@ class TestDraftingModule:
         assert isinstance(report, str)
         assert len(report) > 100
 
-    @patch("src.core.report_generator.OpenAI")
+    @patch("src.core.report_generator.anthropic.Anthropic")
     def test_kb_queried_with_initial_query(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
-        mock_client.chat.completions.create.return_value = (
-            _mock_chat_completion(MOCK_REPORT)
+        mock_client.messages.create.return_value = (
+            _mock_anthropic_response(MOCK_REPORT)
         )
         mock_cls.return_value = mock_client
 
@@ -157,11 +166,11 @@ class TestDraftingModule:
             state.initial_query, top_k=10
         )
 
-    @patch("src.core.report_generator.OpenAI")
+    @patch("src.core.report_generator.anthropic.Anthropic")
     def test_context_includes_all_dois(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
-        mock_client.chat.completions.create.return_value = (
-            _mock_chat_completion(MOCK_REPORT)
+        mock_client.messages.create.return_value = (
+            _mock_anthropic_response(MOCK_REPORT)
         )
         mock_cls.return_value = mock_client
 
@@ -174,3 +183,31 @@ class TestDraftingModule:
         assert "10.1021/jpcl.2024.001" in ctx
         assert "10.1038/s41467.2024.002" in ctx
         assert "瞬态吸收信号呈双指数衰减" in ctx
+
+    @patch("src.core.report_generator.OpenAI")
+    @patch("src.core.report_generator.anthropic.Anthropic")
+    def test_openai_provider_generates_report(
+        self,
+        mock_anthropic_cls: MagicMock,
+        mock_openai_cls: MagicMock,
+    ) -> None:
+        openai_client = MagicMock()
+        openai_client.chat.completions.create.return_value = _mock_openai_response(
+            MOCK_REPORT
+        )
+        mock_openai_cls.return_value = openai_client
+
+        kb = MagicMock()
+        kb.query_knowledge.return_value = []
+
+        drafter = DraftingModule(
+            provider="openai",
+            api_key="fake",
+            model="gpt-4o-mini",
+        )
+        report = drafter.generate_report(_build_state(), kb)
+
+        assert "## 研究背景" in report
+        mock_openai_cls.assert_called_once()
+        mock_anthropic_cls.assert_not_called()
+        openai_client.chat.completions.create.assert_called_once()

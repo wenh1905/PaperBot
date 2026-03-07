@@ -1,29 +1,76 @@
 import os
 from dataclasses import dataclass
+from typing import Literal
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
+# 清除 Claude Code 注入的 session token，避免 Anthropic SDK 自动附加无效的
+# Authorization: Bearer header 导致第三方 API 返回 403
+os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
+
+# httpx (Anthropic SDK 底层) 只读小写代理变量，同步大写到小写
+for _var in ("http_proxy", "https_proxy"):
+    if not os.environ.get(_var) and os.environ.get(_var.upper()):
+        os.environ[_var] = os.environ[_var.upper()]
+
+
+LLMProvider = Literal["claude", "openai"]
+
 
 @dataclass(frozen=True)
 class LLMConfig:
+    provider: LLMProvider
     api_key: str
-    base_url: str
     model: str
+    base_url: str = ""
 
 
-def get_llm_config() -> LLMConfig:
-    api_key = os.getenv("LLM_API_KEY", "")
-    base_url = os.getenv("LLM_BASE_URL", "")
-    model = os.getenv("LLM_MODEL", "claude-sonnet-4-20250514")
+def _normalize_provider(raw_provider: str) -> LLMProvider:
+    provider = raw_provider.strip().lower()
+    if provider in ("anthropic", "claude"):
+        return "claude"
+    if provider == "openai":
+        return "openai"
+    raise ValueError(
+        "LLM provider must be one of: claude, openai, anthropic"
+    )
+
+
+def _read_env(provider: LLMProvider, key: str, default: str = "") -> str:
+    # Provider-specific env vars have higher priority:
+    # CLAUDE_* / OPENAI_* > generic LLM_*
+    value = os.getenv(f"{provider.upper()}_{key}", "")
+    if value:
+        return value
+    return os.getenv(f"LLM_{key}", default)
+
+
+def get_llm_config(provider: str | None = None) -> LLMConfig:
+    resolved_provider = _normalize_provider(
+        provider or os.getenv("LLM_PROVIDER", "claude")
+    )
+
+    default_model = (
+        "claude-sonnet-4-20250514"
+        if resolved_provider == "claude"
+        else "gpt-4o-mini"
+    )
+    api_key = _read_env(resolved_provider, "API_KEY")
+    model = _read_env(resolved_provider, "MODEL", default=default_model)
+    base_url = _read_env(resolved_provider, "BASE_URL")
 
     if not api_key or api_key == "your-api-key-here":
         raise ValueError(
-            "LLM_API_KEY not set. "
-            "Copy .env.example to .env and fill in your key."
+            f"API key not set for provider '{resolved_provider}'. "
+            "Set provider-specific key (CLAUDE_API_KEY / OPENAI_API_KEY) "
+            "or fallback LLM_API_KEY."
         )
-    if not base_url:
-        raise ValueError("LLM_BASE_URL not set in .env")
 
-    return LLMConfig(api_key=api_key, base_url=base_url, model=model)
+    return LLMConfig(
+        provider=resolved_provider,
+        api_key=api_key,
+        model=model,
+        base_url=base_url,
+    )

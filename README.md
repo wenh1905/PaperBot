@@ -95,12 +95,22 @@ cp .env.example .env
 编辑 `.env`，填入你的 API Key：
 
 ```env
-LLM_API_KEY=sk-xxxxxxxxxxxxxxxx
-LLM_BASE_URL=https://code.newcli.com/claude/aws
-LLM_MODEL=claude-sonnet-4-20250514
+LLM_PROVIDER=claude
+CLAUDE_API_KEY=sk-ant-xxxxxxxxxxxxxxxx
+CLAUDE_BASE_URL=
+CLAUDE_MODEL=claude-sonnet-4-20250514
 ```
 
-支持任何 OpenAI 兼容的第三方 API，修改 `LLM_BASE_URL` 和 `LLM_MODEL` 即可切换。
+切换到 OpenAI 兼容第三方 API：
+
+```env
+LLM_PROVIDER=openai
+OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxx
+OPENAI_BASE_URL=https://your-openai-compatible-endpoint
+OPENAI_MODEL=gpt-4o-mini
+```
+
+也支持用 `LLM_API_KEY / LLM_BASE_URL / LLM_MODEL` 作为通用兜底配置。
 
 ### 3. 使用示例
 
@@ -137,7 +147,7 @@ print(report)
 pytest tests/ -v
 ```
 
-所有 37 个测试用例均通过 mock 实现，无需网络连接和 API Key。
+测试用例均通过 mock 实现，无需网络连接和 API Key。
 
 ## 技术栈
 
@@ -146,5 +156,5 @@ pytest tests/ -v
 | 数据模型 | Pydantic v2 |
 | 文献检索 | Semantic Scholar Graph API |
 | 向量存储 | ChromaDB |
-| LLM 调用 | OpenAI SDK（兼容 Claude 第三方 API） |
+| LLM 调用 | Anthropic SDK + OpenAI SDK（可切换） |
 | 测试 | pytest + unittest.mock |

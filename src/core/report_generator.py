@@ -1,6 +1,14 @@
 from typing import Optional
 
-from openai import OpenAI
+from types import SimpleNamespace
+try:
+    from openai import OpenAI
+except ImportError:  # pragma: no cover - exercised in runtime envs only
+    OpenAI = None
+try:
+    import anthropic
+except ImportError:  # pragma: no cover - exercised in runtime envs only
+    anthropic = SimpleNamespace(Anthropic=None)
 
 from src.core.config import LLMConfig, get_llm_config
 from src.memory.vector_store import KnowledgeBase
@@ -25,25 +33,48 @@ class DraftingModule:
 
     def __init__(
         self,
+        provider: Optional[str] = None,
         model: Optional[str] = None,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
         config: Optional[LLMConfig] = None,
     ) -> None:
         if config is None and api_key is None:
-            config = get_llm_config()
+            config = get_llm_config(provider=provider)
         if config is not None:
+            provider = provider or config.provider
             api_key = api_key or config.api_key
             base_url = base_url or config.base_url
             model = model or config.model
 
-        kwargs: dict = {}
-        if api_key:
-            kwargs["api_key"] = api_key
+        normalized_provider = (provider or "claude").strip().lower()
+        if normalized_provider == "anthropic":
+            normalized_provider = "claude"
+        if normalized_provider not in ("claude", "openai"):
+            raise ValueError("provider must be one of: claude, openai, anthropic")
+        self._provider = normalized_provider
+
+        kwargs: dict = {"api_key": api_key or ""}
         if base_url:
             kwargs["base_url"] = base_url
-        self._client = OpenAI(**kwargs)
-        self._model = model or "claude-sonnet-4-20250514"
+        kwargs["default_headers"] = {"User-Agent": "PaperBot/1.0"}
+
+        if self._provider == "claude":
+            if anthropic.Anthropic is None:
+                raise ImportError(
+                    "anthropic package is required for provider='claude'. "
+                    "Install with: pip install anthropic"
+                )
+            self._client = anthropic.Anthropic(**kwargs)
+            self._model = model or "claude-sonnet-4-20250514"
+        else:
+            if OpenAI is None:
+                raise ImportError(
+                    "openai package is required for provider='openai'. "
+                    "Install with: pip install openai"
+                )
+            self._client = OpenAI(**kwargs)
+            self._model = model or "gpt-4o-mini"
 
     def _build_knowledge_context(
         self, state: AgentState, kb: KnowledgeBase,
@@ -81,8 +112,22 @@ class DraftingModule:
             f"提取的知识点:\n{context}"
         )
 
+        if self._provider == "claude":
+            resp = self._client.messages.create(
+                model=self._model,
+                max_tokens=4096,
+                system=_REPORT_SYSTEM,
+                messages=[{"role": "user", "content": user_msg}],
+                temperature=0.3,
+            )
+            block = resp.content[0]
+            if block.type != "text":
+                raise ValueError("LLM returned non-text response")
+            return block.text.strip()
+
         resp = self._client.chat.completions.create(
             model=self._model,
+            max_tokens=4096,
             messages=[
                 {"role": "system", "content": _REPORT_SYSTEM},
                 {"role": "user", "content": user_msg},
@@ -90,6 +135,17 @@ class DraftingModule:
             temperature=0.3,
         )
         content = resp.choices[0].message.content
-        if content is None:
-            raise ValueError("LLM returned empty response")
-        return content.strip()
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            text_parts: list[str] = []
+            for part in content:
+                if isinstance(part, dict):
+                    text = part.get("text")
+                else:
+                    text = getattr(part, "text", None)
+                if isinstance(text, str):
+                    text_parts.append(text)
+            if text_parts:
+                return "\n".join(text_parts).strip()
+        raise ValueError("LLM returned non-text response")

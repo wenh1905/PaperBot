@@ -1,6 +1,13 @@
 from typing import Any
 
+import logging
+import re
+import time
+from pathlib import Path
+
 import requests
+
+logger = logging.getLogger(__name__)
 
 from src.schemas.models import PaperMetadata
 
@@ -11,7 +18,10 @@ _SEARCH_FIELDS = "title,authors,externalIds,abstract,year,citationCount,openAcce
 class SemanticScholarRetriever:
     """Thin wrapper around the Semantic Scholar Graph API."""
 
-    def __init__(self, api_key: str | None = None, timeout: int = 15) -> None:
+    _MAX_RETRIES = 4
+    _BASE_DELAY = 3.0
+
+    def __init__(self, api_key: str | None = None, timeout: int = 30) -> None:
         self._timeout = timeout
         self._headers: dict[str, str] = {}
         if api_key:
@@ -21,17 +31,44 @@ class SemanticScholarRetriever:
         url = f"{_API_BASE}/paper/search"
         params = {"query": query, "limit": limit, "fields": _SEARCH_FIELDS}
 
-        resp = requests.get(
-            url, params=params, headers=self._headers, timeout=self._timeout
-        )
-        resp.raise_for_status()
-
-        raw_papers: list[dict[str, Any]] = resp.json().get("data", [])
-        return [
-            paper
-            for item in raw_papers
-            if (paper := self._parse_paper(item)) is not None
-        ]
+        last_exc: Exception | None = None
+        for attempt in range(self._MAX_RETRIES + 1):
+            try:
+                resp = requests.get(
+                    url, params=params, headers=self._headers, timeout=self._timeout
+                )
+                resp.raise_for_status()
+                raw_papers: list[dict[str, Any]] = resp.json().get("data", [])
+                return [
+                    paper
+                    for item in raw_papers
+                    if (paper := self._parse_paper(item)) is not None
+                ]
+            except (requests.exceptions.ConnectionError,
+                    requests.exceptions.Timeout) as exc:
+                if attempt < self._MAX_RETRIES:
+                    delay = self._BASE_DELAY * (2 ** attempt)
+                    logger.warning(
+                        "Semantic Scholar network error, retry %d/%d in %.1fs: %s",
+                        attempt + 1, self._MAX_RETRIES, delay, exc,
+                    )
+                    time.sleep(delay)
+                    last_exc = exc
+                else:
+                    raise
+            except requests.exceptions.HTTPError as exc:
+                status = exc.response.status_code if exc.response is not None else 0
+                if status in (429, 500, 502, 503) and attempt < self._MAX_RETRIES:
+                    delay = self._BASE_DELAY * (2 ** attempt)
+                    logger.warning(
+                        "Semantic Scholar HTTP %s, retry %d/%d in %.1fs",
+                        status, attempt + 1, self._MAX_RETRIES, delay,
+                    )
+                    time.sleep(delay)
+                    last_exc = exc
+                else:
+                    raise
+        raise last_exc  # type: ignore[misc]
 
     @staticmethod
     def _parse_paper(item: dict[str, Any]) -> PaperMetadata | None:
@@ -62,3 +99,24 @@ class SemanticScholarRetriever:
             citation_count=citation_count,
             pdf_url=pdf_url,
         )
+
+    def download_pdf(
+        self, paper: PaperMetadata, output_dir: str,
+    ) -> Path | None:
+        """Download paper PDF to output_dir. Returns file path or None."""
+        if not paper.pdf_url:
+            return None
+        safe_doi = re.sub(r"[^\w.\-]", "_", paper.doi)
+        dest = Path(output_dir) / f"{safe_doi}.pdf"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            resp = requests.get(
+                paper.pdf_url, headers=self._headers, timeout=self._timeout,
+            )
+            resp.raise_for_status()
+            dest.write_bytes(resp.content)
+            logger.info("Downloaded PDF: %s", dest.name)
+            return dest
+        except (requests.exceptions.RequestException, OSError) as exc:
+            logger.warning("PDF download failed for %s: %s", paper.doi, exc)
+            return None

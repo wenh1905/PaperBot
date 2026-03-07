@@ -1,4 +1,7 @@
 import logging
+from pathlib import Path
+
+import requests
 
 from src.core.reasoning import LiteratureAnalyzer
 from src.memory.vector_store import KnowledgeBase
@@ -21,7 +24,12 @@ class ResearchAgent:
         self._analyzer = analyzer
         self._kb = knowledge_base
 
-    def run(self, initial_query: str, max_iterations: int = 3) -> AgentState:
+    def run(
+        self,
+        initial_query: str,
+        max_iterations: int = 3,
+        output_dir: str | None = None,
+    ) -> AgentState:
         state = AgentState(
             initial_query=initial_query,
             current_sub_query=initial_query,
@@ -39,11 +47,21 @@ class ResearchAgent:
             )
 
             # 1. Retrieve papers
-            papers = self._retriever.search_papers(state.current_sub_query)
+            try:
+                papers = self._retriever.search_papers(state.current_sub_query)
+            except (requests.exceptions.RequestException, OSError) as exc:
+                logger.warning("Retrieval failed, skipping iteration: %s", exc)
+                papers = []
             # Filter out papers without abstract (already done in retriever,
             # but guard against future changes)
             papers = [p for p in papers if p.abstract]
             logger.info("Retrieved %d papers with abstracts", len(papers))
+
+            # 1.5 Download PDFs if output_dir is set
+            if output_dir:
+                pdf_dir = str(Path(output_dir) / "pdfs")
+                for paper in papers:
+                    self._retriever.download_pdf(paper, pdf_dir)
 
             # 2. Extract knowledge from each paper
             for paper in papers:

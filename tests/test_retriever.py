@@ -151,3 +151,95 @@ class TestParserEdgeCases:
 
         with pytest.raises(requests.HTTPError):
             SemanticScholarRetriever().search_papers(QUERY)
+
+
+# -- Tests: download_pdf ----------------------------------------------------
+
+
+class TestDownloadPdf:
+    @patch("src.tools.retriever.requests.get")
+    def test_downloads_pdf_to_output_dir(
+        self, mock_get: MagicMock, tmp_path: pytest.TempPathFactory
+    ) -> None:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b"%PDF-1.4 fake content"
+        mock_resp.raise_for_status.return_value = None
+        mock_get.return_value = mock_resp
+
+        paper = PaperMetadata(
+            title="Test Paper",
+            authors=["A"],
+            doi="10.1234/test.001",
+            abstract="Abstract.",
+            year=2024,
+            citation_count=0,
+            pdf_url="https://example.com/paper.pdf",
+        )
+        retriever = SemanticScholarRetriever()
+        path = retriever.download_pdf(paper, str(tmp_path))
+
+        assert path is not None
+        assert path.exists()
+        assert path.suffix == ".pdf"
+        assert path.read_bytes() == b"%PDF-1.4 fake content"
+
+    def test_returns_none_when_no_pdf_url(self, tmp_path: pytest.TempPathFactory) -> None:
+        paper = PaperMetadata(
+            title="No PDF",
+            authors=["B"],
+            doi="10.1234/test.002",
+            abstract="Abstract.",
+            year=2024,
+            citation_count=0,
+            pdf_url=None,
+        )
+        retriever = SemanticScholarRetriever()
+        path = retriever.download_pdf(paper, str(tmp_path))
+
+        assert path is None
+
+    @patch("src.tools.retriever.requests.get")
+    def test_returns_none_on_download_failure(
+        self, mock_get: MagicMock, tmp_path: pytest.TempPathFactory
+    ) -> None:
+        mock_get.side_effect = requests.ConnectionError("fail")
+
+        paper = PaperMetadata(
+            title="Fail Paper",
+            authors=["C"],
+            doi="10.1234/test.003",
+            abstract="Abstract.",
+            year=2024,
+            citation_count=0,
+            pdf_url="https://example.com/fail.pdf",
+        )
+        retriever = SemanticScholarRetriever()
+        path = retriever.download_pdf(paper, str(tmp_path))
+
+        assert path is None
+
+    @patch("src.tools.retriever.requests.get")
+    def test_filename_sanitizes_doi(
+        self, mock_get: MagicMock, tmp_path: pytest.TempPathFactory
+    ) -> None:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b"%PDF"
+        mock_resp.raise_for_status.return_value = None
+        mock_get.return_value = mock_resp
+
+        paper = PaperMetadata(
+            title="Slash DOI",
+            authors=["D"],
+            doi="10.1021/acs.jpclett.2024",
+            abstract="Abstract.",
+            year=2024,
+            citation_count=0,
+            pdf_url="https://example.com/paper.pdf",
+        )
+        retriever = SemanticScholarRetriever()
+        path = retriever.download_pdf(paper, str(tmp_path))
+
+        assert path is not None
+        assert "/" not in path.name
