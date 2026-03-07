@@ -1,18 +1,10 @@
+from __future__ import annotations
+
 import json
 import re
-from types import SimpleNamespace
-from typing import Optional
 
-try:
-    from openai import OpenAI
-except ImportError:  # pragma: no cover - exercised in runtime envs only
-    OpenAI = None
-try:
-    import anthropic
-except ImportError:  # pragma: no cover - exercised in runtime envs only
-    anthropic = SimpleNamespace(Anthropic=None)
-
-from src.core.config import LLMConfig, get_llm_config
+from src.core.config import LLMConfig
+from src.core.llm_client import BaseLLMClient
 from src.schemas.models import AgentState, ExtractedKnowledge, PaperMetadata
 
 _SUMMARIZE_SYSTEM = (
@@ -40,98 +32,30 @@ _REFLECT_SYSTEM = (
 )
 
 
-class LiteratureAnalyzer:
+class LiteratureAnalyzer(BaseLLMClient):
     """LLM-powered paper analysis and research planning."""
 
     def __init__(
         self,
-        provider: Optional[str] = None,
-        model: Optional[str] = None,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
-        config: Optional[LLMConfig] = None,
+        provider: str | None = None,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        config: LLMConfig | None = None,
     ) -> None:
-        if config is None and api_key is None:
-            config = get_llm_config(provider=provider)
-        if config is not None:
-            provider = provider or config.provider
-            api_key = api_key or config.api_key
-            base_url = base_url or config.base_url
-            model = model or config.model
-
-        normalized_provider = (provider or "claude").strip().lower()
-        if normalized_provider == "anthropic":
-            normalized_provider = "claude"
-        if normalized_provider not in ("claude", "openai"):
-            raise ValueError("provider must be one of: claude, openai, anthropic")
-        self._provider = normalized_provider
-
-        kwargs: dict = {"api_key": api_key or ""}
-        if base_url:
-            kwargs["base_url"] = base_url
-        kwargs["default_headers"] = {"User-Agent": "PaperBot/1.0"}
-
-        if self._provider == "claude":
-            if anthropic.Anthropic is None:
-                raise ImportError(
-                    "anthropic package is required for provider='claude'. "
-                    "Install with: pip install anthropic"
-                )
-            self._client = anthropic.Anthropic(**kwargs)
-            self._model = model or "claude-sonnet-4-20250514"
-        else:
-            if OpenAI is None:
-                raise ImportError(
-                    "openai package is required for provider='openai'. "
-                    "Install with: pip install openai"
-                )
-            self._client = OpenAI(**kwargs)
-            self._model = model or "gpt-4o-mini"
-
-    def _chat(self, system: str, user: str) -> str:
-        if self._provider == "claude":
-            resp = self._client.messages.create(
-                model=self._model,
-                max_tokens=4096,
-                system=system,
-                messages=[{"role": "user", "content": user}],
-                temperature=0.2,
-            )
-            block = resp.content[0]
-            if block.type != "text":
-                raise ValueError("LLM returned non-text response")
-            return block.text.strip()
-
-        resp = self._client.chat.completions.create(
-            model=self._model,
-            max_tokens=4096,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            temperature=0.2,
+        super().__init__(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            config=config,
         )
-        content = resp.choices[0].message.content
-        if isinstance(content, str):
-            return content.strip()
-        if isinstance(content, list):
-            text_parts: list[str] = []
-            for part in content:
-                if isinstance(part, dict):
-                    text = part.get("text")
-                else:
-                    text = getattr(part, "text", None)
-                if isinstance(text, str):
-                    text_parts.append(text)
-            if text_parts:
-                return "\n".join(text_parts).strip()
-        raise ValueError("LLM returned non-text response")
 
     @staticmethod
     def _extract_json(text: str) -> dict:
         """Extract JSON object from LLM response, stripping markdown fences."""
-        # Try direct parse first
         text = text.strip()
+        # Try direct parse first
         try:
             return json.loads(text)
         except json.JSONDecodeError:
@@ -140,10 +64,14 @@ class LiteratureAnalyzer:
         m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
         if m:
             return json.loads(m.group(1))
-        # Last resort: find first { ... }
-        m = re.search(r"\{.*\}", text, re.DOTALL)
-        if m:
-            return json.loads(m.group(0))
+        # Last resort: find first JSON object using raw_decode (avoids greedy
+        # regex matching past the correct closing brace)
+        idx = text.find("{")
+        if idx != -1:
+            decoder = json.JSONDecoder()
+            obj, _ = decoder.raw_decode(text, idx)
+            if isinstance(obj, dict):
+                return obj
         raise ValueError(f"No JSON object found in LLM response: {text[:200]}")
 
     def summarize_paper(

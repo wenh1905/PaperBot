@@ -95,7 +95,7 @@ def _mock_openai_response(content: str) -> MagicMock:
 
 
 class TestDraftingModule:
-    @patch("src.core.report_generator.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_report_contains_all_sections(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = (
@@ -113,7 +113,7 @@ class TestDraftingModule:
         assert "## 核心发现与机制" in report
         assert "## 结论与展望" in report
 
-    @patch("src.core.report_generator.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_report_contains_doi_citations(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = (
@@ -130,7 +130,7 @@ class TestDraftingModule:
         assert "[DOI: 10.1021/jpcl.2024.001]" in report
         assert "[DOI: 10.1038/s41467.2024.002]" in report
 
-    @patch("src.core.report_generator.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_report_is_nonempty_string(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = (
@@ -147,7 +147,7 @@ class TestDraftingModule:
         assert isinstance(report, str)
         assert len(report) > 100
 
-    @patch("src.core.report_generator.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_kb_queried_with_initial_query(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = (
@@ -166,7 +166,7 @@ class TestDraftingModule:
             state.initial_query, top_k=10
         )
 
-    @patch("src.core.report_generator.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_context_includes_all_dois(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = (
@@ -184,8 +184,8 @@ class TestDraftingModule:
         assert "10.1038/s41467.2024.002" in ctx
         assert "瞬态吸收信号呈双指数衰减" in ctx
 
-    @patch("src.core.report_generator.OpenAI")
-    @patch("src.core.report_generator.anthropic.Anthropic")
+    @patch("src.core.llm_client.OpenAI")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_openai_provider_generates_report(
         self,
         mock_anthropic_cls: MagicMock,

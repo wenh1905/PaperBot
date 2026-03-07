@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import Any
 
 import logging
@@ -6,6 +8,11 @@ import time
 from pathlib import Path
 
 import requests
+
+try:
+    import pymupdf
+except ImportError:  # pragma: no cover
+    pymupdf = None
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +118,7 @@ class SemanticScholarRetriever:
         dest.parent.mkdir(parents=True, exist_ok=True)
         try:
             resp = requests.get(
-                paper.pdf_url, headers=self._headers, timeout=self._timeout,
+                paper.pdf_url, timeout=self._timeout,
             )
             resp.raise_for_status()
             dest.write_bytes(resp.content)
@@ -119,4 +126,23 @@ class SemanticScholarRetriever:
             return dest
         except (requests.exceptions.RequestException, OSError) as exc:
             logger.warning("PDF download failed for %s: %s", paper.doi, exc)
+            return None
+
+    @staticmethod
+    def extract_pdf_text(pdf_path: Path, max_pages: int = 30) -> str | None:
+        """Extract text from a PDF file using PyMuPDF. Returns None on failure."""
+        if pymupdf is None:
+            logger.warning("pymupdf not installed, cannot extract PDF text")
+            return None
+        try:
+            doc = pymupdf.open(str(pdf_path))
+            pages = min(len(doc), max_pages)
+            text_parts: list[str] = []
+            for i in range(pages):
+                text_parts.append(doc[i].get_text())
+            doc.close()
+            full_text = "\n".join(text_parts).strip()
+            return full_text if full_text else None
+        except Exception as exc:
+            logger.warning("PDF text extraction failed for %s: %s", pdf_path, exc)
             return None

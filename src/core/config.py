@@ -4,16 +4,26 @@ from typing import Literal
 
 from dotenv import load_dotenv
 
-load_dotenv()
+_env_initialized = False
 
-# 清除 Claude Code 注入的 session token，避免 Anthropic SDK 自动附加无效的
-# Authorization: Bearer header 导致第三方 API 返回 403
-os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
 
-# httpx (Anthropic SDK 底层) 只读小写代理变量，同步大写到小写
-for _var in ("http_proxy", "https_proxy"):
-    if not os.environ.get(_var) and os.environ.get(_var.upper()):
-        os.environ[_var] = os.environ[_var.upper()]
+def _init_env() -> None:
+    """Lazy one-time environment setup. Only runs on first call."""
+    global _env_initialized
+    if _env_initialized:
+        return
+    _env_initialized = True
+
+    load_dotenv()
+
+    # Clear Claude Code injected session token to avoid Anthropic SDK
+    # attaching an invalid Authorization: Bearer header to third-party APIs
+    os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
+
+    # httpx (Anthropic SDK backend) only reads lowercase proxy vars
+    for _var in ("http_proxy", "https_proxy"):
+        if not os.environ.get(_var) and os.environ.get(_var.upper()):
+            os.environ[_var] = os.environ[_var.upper()]
 
 
 LLMProvider = Literal["claude", "openai"]
@@ -48,6 +58,8 @@ def _read_env(provider: LLMProvider, key: str, default: str = "") -> str:
 
 
 def get_llm_config(provider: str | None = None) -> LLMConfig:
+    _init_env()
+
     resolved_provider = _normalize_provider(
         provider or os.getenv("LLM_PROVIDER", "claude")
     )

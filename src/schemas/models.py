@@ -1,4 +1,4 @@
-from typing import Optional
+from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
@@ -10,14 +10,14 @@ class PaperMetadata(BaseModel):
     abstract: str
     year: int
     citation_count: int = Field(ge=0)
-    pdf_url: Optional[str] = None
+    pdf_url: str | None = None
 
 
 class ExtractedKnowledge(BaseModel):
     doi: str
     core_findings: list[str]
     experimental_methods: list[str]
-    limitations: Optional[str] = None
+    limitations: str | None = None
 
 
 class AgentState(BaseModel):

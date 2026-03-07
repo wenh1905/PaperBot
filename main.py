@@ -57,15 +57,21 @@ class ResearchAgent:
             papers = [p for p in papers if p.abstract]
             logger.info("Retrieved %d papers with abstracts", len(papers))
 
-            # 1.5 Download PDFs if output_dir is set
+            # 1.5 Download PDFs and extract full text when possible
+            pdf_texts: dict[str, str] = {}
             if output_dir:
                 pdf_dir = str(Path(output_dir) / "pdfs")
                 for paper in papers:
-                    self._retriever.download_pdf(paper, pdf_dir)
+                    pdf_path = self._retriever.download_pdf(paper, pdf_dir)
+                    if pdf_path is not None:
+                        full_text = self._retriever.extract_pdf_text(pdf_path)
+                        if full_text:
+                            pdf_texts[paper.doi] = full_text
 
             # 2. Extract knowledge from each paper
             for paper in papers:
-                knowledge = self._analyzer.summarize_paper(paper, paper.abstract)
+                text = pdf_texts.get(paper.doi, paper.abstract)
+                knowledge = self._analyzer.summarize_paper(paper, text)
                 state.collected_papers.append(paper)
                 state.extracted_knowledge.append(knowledge)
                 self._kb.add_knowledge(knowledge)

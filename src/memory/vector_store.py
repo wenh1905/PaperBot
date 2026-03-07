@@ -1,4 +1,6 @@
-from typing import Optional
+from __future__ import annotations
+
+import uuid as _uuid
 
 import chromadb
 from chromadb.api.types import EmbeddingFunction
@@ -14,8 +16,8 @@ class KnowledgeBase:
     def __init__(
         self,
         collection_name: str = _DEFAULT_COLLECTION,
-        persist_directory: Optional[str] = None,
-        embedding_fn: Optional[EmbeddingFunction] = None,
+        persist_directory: str | None = None,
+        embedding_fn: EmbeddingFunction | None = None,
     ) -> None:
         if persist_directory:
             self._client = chromadb.PersistentClient(path=persist_directory)
@@ -27,17 +29,15 @@ class KnowledgeBase:
             kwargs["embedding_function"] = embedding_fn
 
         self._collection = self._client.get_or_create_collection(**kwargs)
-        self._doc_count = self._collection.count()
 
     def add_knowledge(self, knowledge: ExtractedKnowledge) -> None:
         for i, finding in enumerate(knowledge.core_findings):
-            doc_id = f"{knowledge.doi}::finding::{self._doc_count}"
+            doc_id = f"{knowledge.doi}::finding::{_uuid.uuid4().hex[:12]}"
             self._collection.add(
                 documents=[finding],
                 ids=[doc_id],
                 metadatas=[{"doi": knowledge.doi, "finding_index": i}],
             )
-            self._doc_count += 1
 
     def query_knowledge(self, query: str, top_k: int = 3) -> list[str]:
         if self._collection.count() == 0:

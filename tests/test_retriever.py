@@ -146,11 +146,62 @@ class TestParserEdgeCases:
     @patch("src.tools.retriever.requests.get")
     def test_http_error_propagates(self, mock_get: MagicMock) -> None:
         mock_resp = _mock_response({}, status=500)
-        mock_resp.raise_for_status.side_effect = requests.HTTPError("500 Server Error")
+        http_err = requests.HTTPError("500 Server Error", response=mock_resp)
+        mock_resp.raise_for_status.side_effect = http_err
         mock_get.return_value = mock_resp
 
         with pytest.raises(requests.HTTPError):
             SemanticScholarRetriever().search_papers(QUERY)
+
+    @patch("src.tools.retriever.time.sleep")
+    @patch("src.tools.retriever.requests.get")
+    def test_retries_on_http_500_then_succeeds(
+        self, mock_get: MagicMock, mock_sleep: MagicMock,
+    ) -> None:
+        """First call returns 500 (triggers retry), second call succeeds."""
+        fail_resp = _mock_response({}, status=500)
+        http_err = requests.HTTPError("500 Server Error", response=fail_resp)
+        fail_resp.raise_for_status.side_effect = http_err
+
+        ok_resp = _mock_response(MOCK_API_RESPONSE)
+
+        mock_get.side_effect = [fail_resp, ok_resp]
+
+        results = SemanticScholarRetriever().search_papers(QUERY)
+
+        assert len(results) == 2
+        assert mock_get.call_count == 2
+        mock_sleep.assert_called_once()
+
+    @patch("src.tools.retriever.time.sleep")
+    @patch("src.tools.retriever.requests.get")
+    def test_retries_on_429_then_succeeds(
+        self, mock_get: MagicMock, mock_sleep: MagicMock,
+    ) -> None:
+        fail_resp = _mock_response({}, status=429)
+        http_err = requests.HTTPError("429 Too Many Requests", response=fail_resp)
+        fail_resp.raise_for_status.side_effect = http_err
+
+        ok_resp = _mock_response(MOCK_API_RESPONSE)
+        mock_get.side_effect = [fail_resp, ok_resp]
+
+        results = SemanticScholarRetriever().search_papers(QUERY)
+
+        assert len(results) == 2
+        mock_sleep.assert_called_once()
+
+    @patch("src.tools.retriever.requests.get")
+    def test_http_403_not_retried(self, mock_get: MagicMock) -> None:
+        """Non-retryable status codes should raise immediately."""
+        fail_resp = _mock_response({}, status=403)
+        http_err = requests.HTTPError("403 Forbidden", response=fail_resp)
+        fail_resp.raise_for_status.side_effect = http_err
+        mock_get.return_value = fail_resp
+
+        with pytest.raises(requests.HTTPError):
+            SemanticScholarRetriever().search_papers(QUERY)
+
+        assert mock_get.call_count == 1
 
 
 # -- Tests: download_pdf ----------------------------------------------------
@@ -243,3 +294,34 @@ class TestDownloadPdf:
 
         assert path is not None
         assert "/" not in path.name
+
+
+# -- Tests: extract_pdf_text ------------------------------------------------
+
+
+class TestExtractPdfText:
+    def test_extracts_text_from_pdf(self, tmp_path: pytest.TempPathFactory) -> None:
+        """Create a minimal PDF with pymupdf and verify text extraction."""
+        pymupdf = pytest.importorskip("pymupdf")
+        pdf_path = tmp_path / "test.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((72, 72), "Hello PaperBot")
+        doc.save(str(pdf_path))
+        doc.close()
+
+        result = SemanticScholarRetriever.extract_pdf_text(pdf_path)
+
+        assert result is not None
+        assert "Hello PaperBot" in result
+
+    def test_returns_none_for_missing_file(self, tmp_path: pytest.TempPathFactory) -> None:
+        result = SemanticScholarRetriever.extract_pdf_text(tmp_path / "nope.pdf")
+        assert result is None
+
+    @patch("src.tools.retriever.pymupdf", None)
+    def test_returns_none_when_pymupdf_unavailable(
+        self, tmp_path: pytest.TempPathFactory,
+    ) -> None:
+        result = SemanticScholarRetriever.extract_pdf_text(tmp_path / "any.pdf")
+        assert result is None

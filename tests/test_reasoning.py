@@ -99,7 +99,7 @@ def _build_state() -> AgentState:
 
 
 class TestSummarizePaper:
-    @patch("src.core.reasoning.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_returns_extracted_knowledge(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = _mock_anthropic_response(
@@ -113,7 +113,7 @@ class TestSummarizePaper:
         assert isinstance(result, ExtractedKnowledge)
         assert result.doi == SAMPLE_PAPER.doi
 
-    @patch("src.core.reasoning.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_core_findings_parsed(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = _mock_anthropic_response(
@@ -128,7 +128,7 @@ class TestSummarizePaper:
         assert any("red-shift" in f for f in result.core_findings)
         assert any("blue-shift" in f for f in result.core_findings)
 
-    @patch("src.core.reasoning.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_experimental_methods_parsed(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = _mock_anthropic_response(
@@ -147,7 +147,7 @@ class TestSummarizePaper:
 
 
 class TestReflectAndPlan:
-    @patch("src.core.reasoning.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_unresolved_returns_false_with_next_query(
         self, mock_cls: MagicMock
     ) -> None:
@@ -164,7 +164,7 @@ class TestReflectAndPlan:
         assert isinstance(next_action, str)
         assert len(next_action) > 0
 
-    @patch("src.core.reasoning.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_next_query_targets_blueshift_redshift_mechanism(
         self, mock_cls: MagicMock
     ) -> None:
@@ -182,7 +182,7 @@ class TestReflectAndPlan:
         next_lower = next_action.lower()
         assert "blue-shift" in next_lower or "red-shift" in next_lower or "mechanism" in next_lower
 
-    @patch("src.core.reasoning.anthropic.Anthropic")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_resolved_returns_true(self, mock_cls: MagicMock) -> None:
         mock_client = MagicMock()
         mock_client.messages.create.return_value = _mock_anthropic_response(
@@ -198,8 +198,8 @@ class TestReflectAndPlan:
 
 
 class TestProviderSwitch:
-    @patch("src.core.reasoning.OpenAI")
-    @patch("src.core.reasoning.anthropic.Anthropic")
+    @patch("src.core.llm_client.OpenAI")
+    @patch("src.core.llm_client.anthropic.Anthropic")
     def test_openai_provider_uses_chat_completions(
         self,
         mock_anthropic_cls: MagicMock,
